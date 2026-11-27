@@ -12,10 +12,10 @@ Workspace::Workspace(id_t id) : EngineResource(id) {
 Workspace::~Workspace() {
     (*workspaces).erase(id);
 
-    for (TransferBuffer* transferBuffer : this->transferBuffers)
-        DeleteTransferBuffer(transferBuffer->id);
-    for (AudioData* audioData : this->audioDatas)
-        DeleteAudioData(audioData->id);
+    while (!this->transferBuffers.empty())
+        DeleteTransferBuffer(this->transferBuffers.front()->id);
+    while (!this->audioDatas.empty())
+        DeleteAudioData(this->audioDatas.front()->id);
 }
 
 bool CreateWorkspace(const id_t workspaceId) {

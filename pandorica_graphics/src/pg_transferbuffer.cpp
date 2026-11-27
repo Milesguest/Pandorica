@@ -19,11 +19,11 @@ TransferBuffer::~TransferBuffer() {
         if (buffers->at(this->instanceBufferId)->deleteWithTransferBuffer)
             DeleteBuffer(this->instanceBufferId);
 
-    for (Texture* texture : this->textures)
-        DeleteTexture(texture->id);
+    while (!this->textures.empty())
+        DeleteTexture(this->textures.front()->id);
 
-    for (Text* text : this->texts)
-        DeleteText(text->id);
+    while (!this->texts.empty())
+        DeleteText(this->texts.front()->id);
 }
 
 bool CreateTransferBuffer(const id_t transferBufferId, SDL_GPUTransferBufferCreateInfo info) {
