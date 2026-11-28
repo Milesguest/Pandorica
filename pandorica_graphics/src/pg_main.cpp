@@ -487,13 +487,7 @@ void StartLoop(void (*mainFunction)(), const uint16_t frameRate) {
     Log(0, "Loop finished!");
 }
 
-bool Render(const id_t cameraId) {
-    if (!(*cameras).contains(cameraId)) {
-        Log(1, std::format("Camera at id {} does not exist", cameraId));
-        return 0;
-    }
-    Camera* camera = (*cameras)[cameraId];
-
+bool Render(const vector<id_t> cameraIds) {
     if (!gpu->cCmdBuffer) AcquireCommandBuffer();
 
     SDL_GPUTexture* swapchainTexture;
@@ -501,307 +495,314 @@ bool Render(const id_t cameraId) {
         Log(2, std::format("Could not acquire swapchain texture {}", SDL_GetError()));
         return 0;
     }
+    for (id_t cameraId : cameraIds) {
+        if (!(*cameras).contains(cameraId)) {
+            Log(1, std::format("Camera at id {} does not exist", cameraId));
+            return 0;
+        }
+        Camera* camera = (*cameras)[cameraId];
 
-    if (swapchainTexture && (window->width && window->height)) {
-        if (camera->changedProj) {
-            if (camera->ddd)
-                camera->proj = CreateProjectionMatrix(camera->fovY, camera->aspect, camera->near, camera->far);
+        if (swapchainTexture && (window->width && window->height)) {
+            if (camera->changedProj) {
+                if (camera->ddd)
+                    camera->proj = CreateProjectionMatrix(camera->fovY, camera->aspect, camera->near, camera->far);
+                else
+                    camera->proj = Create2DProjectionMatrix(camera->fovY, camera->aspect);
+
+                camera->changedProj = 0;
+            }
+
+            if (camera->changedView) {
+                camera->view = CreateViewMatrix(camera->eye, camera->target, camera->up);
+
+                camera->changedView = 0;
+            }
+
+            std::vector<SDL_GPUColorTargetInfo> colorTargets{};
+
+            colorTargets.push_back(SDL_GPUColorTargetInfo());
+
+            colorTargets.front().texture     = textures->at(settings::START_SYSTEM_RESOURCES)->texture;
+            colorTargets.front().cycle       = 1;
+            colorTargets.front().store_op    = SDL_GPU_STOREOP_STORE;
+            colorTargets.front().clear_color = {0.0f, 0.0f, 0.0f, 0.0f};
+            colorTargets.front().load_op     = SDL_GPU_LOADOP_CLEAR;
+
+            SDL_GPUDepthStencilTargetInfo depthTargetInfo{};
+            depthTargetInfo.texture  = (*textures)[settings::START_SYSTEM_RESOURCES + 1]->texture;
+            depthTargetInfo.load_op  = SDL_GPU_LOADOP_CLEAR;
+            depthTargetInfo.store_op = SDL_GPU_STOREOP_STORE;
+
+            SDL_PushGPUVertexUniformData(gpu->cCmdBuffer, 0, mat4f(camera->proj * camera->view).data(), sizeof(mat4f));
+
+            SDL_GPUBufferBinding vertexBindings[2];
+            vertexBindings[0].buffer = (*buffers)[settings::START_SYSTEM_RESOURCES]->buffer;
+            vertexBindings[0].offset = 0;
+
+            SDL_GPUBufferBinding indexBinding{};
+            indexBinding.buffer = (*buffers)[settings::START_SYSTEM_RESOURCES + 1]->buffer;
+            indexBinding.offset = 0;
+
+            SDL_GPURenderPass* renderPass = SDL_BeginGPURenderPass(gpu->cCmdBuffer, colorTargets.data(), 1, &depthTargetInfo);
+
+            SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+            SDL_BindGPUGraphicsPipeline(renderPass, (*pipelines)[settings::START_SYSTEM_RESOURCES]->pipeline);
+
+            for (id_t workspaceId : camera->enabledWorkspaces) {
+                Workspace* workspace = workspaces->at(workspaceId);
+
+                if (!workspace->enabled)
+                    continue;
+
+                for (TransferBuffer* transferBuffer : workspace->transferBuffers) {
+                    if (!transferBuffer->enabled)
+                        continue;
+
+                    if (!buffers->contains(transferBuffer->instanceBufferId)) {
+                        pg::Log(1, std::format("Buffer at id {} does not exist, cannot use it as buffer in Render", transferBuffer->instanceBufferId));
+                        continue;
+                    }
+
+                    Buffer* instanceBuffer = (*buffers)[transferBuffer->instanceBufferId];
+
+                    vertexBindings[1].buffer = instanceBuffer->buffer;
+                    vertexBindings[1].offset = transferBuffer->offsetInstanceBuffer;
+                    SDL_BindGPUVertexBuffers(renderPass, 0, vertexBindings, 2);
+
+                    Uint32 instance_offset = 0;
+
+                    for (auto texture : transferBuffer->textures) {
+                        if (texture->objects.empty()) {
+                            continue;
+                        }
+
+                        SDL_GPUTextureSamplerBinding texBind{};
+                        texBind.sampler = samplers->at(texture->samplerId)->sampler;
+                        texBind.texture = texture->texture;
+
+                        SDL_BindGPUFragmentSamplers(renderPass, 0, &texBind, 1);
+
+                        auto num_instances = static_cast<Uint32>(texture->objects.size());
+                        SDL_DrawGPUIndexedPrimitives(renderPass, 6, num_instances, 0, 0, instance_offset);
+
+                        instance_offset += num_instances;
+                    }
+
+                    for (auto text : transferBuffer->texts) {
+                        if (text->letters.empty()) {
+                            continue;
+                        }
+                        if (!text->enabled) {
+                            instance_offset += text->letters.size();
+                            continue;
+                        }
+
+                        SDL_GPUTextureSamplerBinding texBind{};
+                        texBind.sampler = samplers->at(settings::START_SYSTEM_RESOURCES)->sampler;
+                        texBind.texture = text->letterAtlas;
+
+                        SDL_BindGPUFragmentSamplers(renderPass, 0, &texBind, 1);
+                        SDL_DrawGPUIndexedPrimitives(renderPass, 6, text->letters.size(), 0, 0, instance_offset);
+                        instance_offset += text->letters.size();
+                    }
+                }
+            }
+
+            SDL_EndGPURenderPass(renderPass);
+
+            colorTargets.clear();
+
+            colorTargets.push_back(SDL_GPUColorTargetInfo());
+            colorTargets.push_back(SDL_GPUColorTargetInfo());
+
+            colorTargets.front().texture     = textures->at(settings::START_SYSTEM_RESOURCES + 2)->texture;
+            colorTargets.front().cycle       = 1;
+            colorTargets.front().store_op    = SDL_GPU_STOREOP_STORE;
+            colorTargets.front().clear_color = {0.0f, 0.0f, 0.0f, 0.0f};
+            colorTargets.front().load_op     = SDL_GPU_LOADOP_CLEAR;
+
+            colorTargets.back().texture     = textures->at(settings::START_SYSTEM_RESOURCES + 3)->texture;
+            colorTargets.back().cycle       = 1;
+            colorTargets.back().store_op    = SDL_GPU_STOREOP_STORE;
+            colorTargets.back().clear_color = {0.0f, 0.0f, 0.0f, 0.0f};
+            colorTargets.back().load_op     = SDL_GPU_LOADOP_CLEAR;
+
+            depthTargetInfo.load_op = SDL_GPU_LOADOP_LOAD;
+
+            renderPass = SDL_BeginGPURenderPass(gpu->cCmdBuffer, colorTargets.data(), 2, &depthTargetInfo);
+
+            SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+            SDL_BindGPUGraphicsPipeline(renderPass, (*pipelines)[settings::START_SYSTEM_RESOURCES + 1]->pipeline);
+
+            for (id_t workspaceId : camera->enabledWorkspaces) {
+                Workspace* workspace = workspaces->at(workspaceId);
+
+                if (!workspace->enabled)
+                    continue;
+
+                for (TransferBuffer* transferBuffer : workspace->transferBuffers) {
+                    if (!transferBuffer->enabled)
+                        continue;
+
+                    if (!buffers->contains(transferBuffer->instanceBufferId)) {
+                        pg::Log(1, std::format("Buffer at id {} does not exist, cannot use it as buffer in Render", transferBuffer->instanceBufferId));
+                        continue;
+                    }
+
+                    Buffer* instanceBuffer = (*buffers)[transferBuffer->instanceBufferId];
+
+                    vertexBindings[1].buffer = instanceBuffer->buffer;
+                    vertexBindings[1].offset = transferBuffer->offsetInstanceBuffer;
+                    SDL_BindGPUVertexBuffers(renderPass, 0, vertexBindings, 2);
+
+                    Uint32 instance_offset = 0;
+
+                    for (auto texture : transferBuffer->textures) {
+                        if (texture->objects.empty()) {
+                            continue;
+                        }
+
+                        SDL_GPUTextureSamplerBinding texBind{};
+                        texBind.sampler = samplers->at(texture->samplerId)->sampler;
+                        texBind.texture = texture->texture;
+
+                        SDL_BindGPUFragmentSamplers(renderPass, 0, &texBind, 1);
+                        auto num_instances = static_cast<Uint32>(texture->objects.size());
+                        SDL_DrawGPUIndexedPrimitives(renderPass, 6, num_instances, 0, 0, instance_offset);
+
+                        instance_offset += num_instances;
+                    }
+
+                    for (auto text : transferBuffer->texts) {
+                        if (text->letters.empty()) {
+                            continue;
+                        }
+                        if (!text->enabled) {
+                            instance_offset += text->letters.size();
+                            continue;
+                        }
+
+                        SDL_GPUTextureSamplerBinding texBind{};
+                        texBind.sampler = samplers->at(settings::START_SYSTEM_RESOURCES)->sampler;
+                        texBind.texture = text->letterAtlas;
+
+                        SDL_BindGPUFragmentSamplers(renderPass, 0, &texBind, 1);
+                        SDL_DrawGPUIndexedPrimitives(renderPass, 6, text->letters.size(), 0, 0, instance_offset);
+                        instance_offset += text->letters.size();
+                    }
+                }
+            }
+
+            SDL_EndGPURenderPass(renderPass);
+
+            std::vector<SDL_GPUTexture*> storageTextures{};
+            storageTextures.push_back(textures->at(settings::START_SYSTEM_RESOURCES + 2)->texture);
+            storageTextures.push_back(textures->at(settings::START_SYSTEM_RESOURCES + 3)->texture);
+
+            depthTargetInfo.load_op          = SDL_GPU_LOADOP_LOAD;
+            colorTargets.front().texture     = textures->at(settings::START_SYSTEM_RESOURCES + 4)->texture;
+            colorTargets.front().clear_color = {0.0f, 0.0f, 0.0f, 0.0f};
+            colorTargets.front().cycle       = 1;
+            colorTargets.front().store_op    = SDL_GPU_STOREOP_STORE;
+
+            renderPass = SDL_BeginGPURenderPass(gpu->cCmdBuffer, colorTargets.data(), 1, &depthTargetInfo);
+            SDL_BindGPUFragmentStorageTextures(renderPass, 0, storageTextures.data(), 2);
+            SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+            SDL_BindGPUGraphicsPipeline(renderPass, (*pipelines)[settings::START_SYSTEM_RESOURCES + 2]->pipeline);
+
+            for (id_t workspaceId : camera->enabledWorkspaces) {
+                Workspace* workspace = workspaces->at(workspaceId);
+
+                if (!workspace->enabled)
+                    continue;
+
+                for (TransferBuffer* transferBuffer : workspace->transferBuffers) {
+                    if (!transferBuffer->enabled)
+                        continue;
+
+                    if (!buffers->contains(transferBuffer->instanceBufferId)) {
+                        pg::Log(1, std::format("Buffer at id {} does not exist, cannot use it as buffer in Render", transferBuffer->instanceBufferId));
+                        continue;
+                    }
+                    Buffer* instanceBuffer = (*buffers)[transferBuffer->instanceBufferId];
+
+                    vertexBindings[1].buffer = instanceBuffer->buffer;
+                    vertexBindings[1].offset = transferBuffer->offsetInstanceBuffer;
+                    SDL_BindGPUVertexBuffers(renderPass, 0, vertexBindings, 2);
+
+                    Uint32 instance_offset = 0;
+
+                    for (auto texture : transferBuffer->textures) {
+                        if (texture->objects.empty()) {
+                            continue;
+                        }
+
+                        SDL_GPUTextureSamplerBinding texBind{};
+                        texBind.sampler = samplers->at(texture->samplerId)->sampler;
+                        texBind.texture = texture->texture;
+
+                        SDL_BindGPUFragmentSamplers(renderPass, 0, &texBind, 1);
+
+                        auto num_instances = static_cast<Uint32>(texture->objects.size());
+                        SDL_DrawGPUIndexedPrimitives(renderPass, 6, num_instances, 0, 0, instance_offset);
+
+                        instance_offset += num_instances;
+                    }
+
+                    for (auto text : transferBuffer->texts) {
+                        if (text->letters.empty()) {
+                            continue;
+                        }
+                        if (!text->enabled) {
+                            instance_offset += text->letters.size();
+                            continue;
+                        }
+
+                        SDL_GPUTextureSamplerBinding texBind{};
+                        texBind.sampler = samplers->at(settings::START_SYSTEM_RESOURCES)->sampler;
+                        texBind.texture = text->letterAtlas;
+
+                        SDL_BindGPUFragmentSamplers(renderPass, 0, &texBind, 1);
+                        SDL_DrawGPUIndexedPrimitives(renderPass, 6, text->letters.size(), 0, 0, instance_offset);
+                        instance_offset += text->letters.size();
+                    }
+                }
+            }
+            SDL_EndGPURenderPass(renderPass);
+
+            colorTargets.front().texture = swapchainTexture;
+            if (cContext->hasRendered)
+                colorTargets.front().load_op = SDL_GPU_LOADOP_LOAD;
             else
-                camera->proj = Create2DProjectionMatrix(camera->fovY, camera->aspect);
+                colorTargets.front().load_op = SDL_GPU_LOADOP_CLEAR;
+            colorTargets.front().clear_color = settings::CLEAR_COLOR;
+            colorTargets.front().store_op    = SDL_GPU_STOREOP_STORE;
 
-            camera->changedProj = 0;
+            renderPass = SDL_BeginGPURenderPass(gpu->cCmdBuffer, colorTargets.data(), 1, &depthTargetInfo);
+
+            SDL_BindGPUGraphicsPipeline(renderPass, pipelines->at(settings::START_SYSTEM_RESOURCES + 3)->pipeline);
+
+            Sampler*                                  sampler = samplers->at(settings::START_SYSTEM_RESOURCES);
+            std::vector<SDL_GPUTextureSamplerBinding> samplerBindings{};
+            samplerBindings.push_back(
+                {.texture = textures->at(settings::START_SYSTEM_RESOURCES + 4)->texture,
+                 .sampler = sampler->sampler});
+            samplerBindings.push_back(
+                {.texture = textures->at(settings::START_SYSTEM_RESOURCES + 3)->texture,
+                 .sampler = sampler->sampler});
+            samplerBindings.push_back(
+                {.texture = textures->at(settings::START_SYSTEM_RESOURCES)->texture,
+                 .sampler = sampler->sampler});
+
+            SDL_BindGPUFragmentSamplers(renderPass, 0, samplerBindings.data(), 3);
+            SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+
+            SDL_DrawGPUIndexedPrimitives(renderPass, 6, 1, 0, 0, 0);
+
+            SDL_EndGPURenderPass(renderPass);
+
+            cContext->hasRendered = true;
         }
-
-        if (camera->changedView) {
-            camera->view = CreateViewMatrix(camera->eye, camera->target, camera->up);
-
-            camera->changedView = 0;
-        }
-
-        std::vector<SDL_GPUColorTargetInfo> colorTargets{};
-
-        colorTargets.push_back(SDL_GPUColorTargetInfo());
-
-        colorTargets.front().texture     = textures->at(settings::START_SYSTEM_RESOURCES)->texture;
-        colorTargets.front().cycle       = 1;
-        colorTargets.front().store_op    = SDL_GPU_STOREOP_STORE;
-        colorTargets.front().clear_color = {0.0f, 0.0f, 0.0f, 0.0f};
-        colorTargets.front().load_op     = SDL_GPU_LOADOP_CLEAR;
-
-        SDL_GPUDepthStencilTargetInfo depthTargetInfo{};
-        depthTargetInfo.texture  = (*textures)[settings::START_SYSTEM_RESOURCES + 1]->texture;
-        depthTargetInfo.load_op  = SDL_GPU_LOADOP_CLEAR;
-        depthTargetInfo.store_op = SDL_GPU_STOREOP_STORE;
-
-        SDL_PushGPUVertexUniformData(gpu->cCmdBuffer, 0, mat4f(camera->proj * camera->view).data(), sizeof(mat4f));
-
-        SDL_GPUBufferBinding vertexBindings[2];
-        vertexBindings[0].buffer = (*buffers)[settings::START_SYSTEM_RESOURCES]->buffer;
-        vertexBindings[0].offset = 0;
-
-        SDL_GPUBufferBinding indexBinding{};
-        indexBinding.buffer = (*buffers)[settings::START_SYSTEM_RESOURCES + 1]->buffer;
-        indexBinding.offset = 0;
-
-        SDL_GPURenderPass* renderPass = SDL_BeginGPURenderPass(gpu->cCmdBuffer, colorTargets.data(), 1, &depthTargetInfo);
-
-        SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-        SDL_BindGPUGraphicsPipeline(renderPass, (*pipelines)[settings::START_SYSTEM_RESOURCES]->pipeline);
-
-        for (id_t workspaceId : camera->enabledWorkspaces) {
-            Workspace* workspace = workspaces->at(workspaceId);
-
-            if (!workspace->enabled)
-                continue;
-
-            for (TransferBuffer* transferBuffer : workspace->transferBuffers) {
-                if (!transferBuffer->enabled)
-                    continue;
-
-                if (!buffers->contains(transferBuffer->instanceBufferId)) {
-                    pg::Log(1, std::format("Buffer at id {} does not exist, cannot use it as buffer in Render", transferBuffer->instanceBufferId));
-                    continue;
-                }
-
-                Buffer* instanceBuffer = (*buffers)[transferBuffer->instanceBufferId];
-
-                vertexBindings[1].buffer = instanceBuffer->buffer;
-                vertexBindings[1].offset = transferBuffer->offsetInstanceBuffer;
-                SDL_BindGPUVertexBuffers(renderPass, 0, vertexBindings, 2);
-
-                Uint32 instance_offset = 0;
-
-                for (auto texture : transferBuffer->textures) {
-                    if (texture->objects.empty()) {
-                        continue;
-                    }
-
-                    SDL_GPUTextureSamplerBinding texBind{};
-                    texBind.sampler = samplers->at(texture->samplerId)->sampler;
-                    texBind.texture = texture->texture;
-
-                    SDL_BindGPUFragmentSamplers(renderPass, 0, &texBind, 1);
-
-                    auto num_instances = static_cast<Uint32>(texture->objects.size());
-                    SDL_DrawGPUIndexedPrimitives(renderPass, 6, num_instances, 0, 0, instance_offset);
-
-                    instance_offset += num_instances;
-                }
-
-                for (auto text : transferBuffer->texts) {
-                    if (text->letters.empty()) {
-                        continue;
-                    }
-                    if (!text->enabled) {
-                        instance_offset += text->letters.size();
-                        continue;
-                    }
-
-                    SDL_GPUTextureSamplerBinding texBind{};
-                    texBind.sampler = samplers->at(settings::START_SYSTEM_RESOURCES)->sampler;
-                    texBind.texture = text->letterAtlas;
-
-                    SDL_BindGPUFragmentSamplers(renderPass, 0, &texBind, 1);
-                    SDL_DrawGPUIndexedPrimitives(renderPass, 6, text->letters.size(), 0, 0, instance_offset);
-                    instance_offset += text->letters.size();
-                }
-            }
-        }
-
-        SDL_EndGPURenderPass(renderPass);
-
-        colorTargets.clear();
-
-        colorTargets.push_back(SDL_GPUColorTargetInfo());
-        colorTargets.push_back(SDL_GPUColorTargetInfo());
-
-        colorTargets.front().texture     = textures->at(settings::START_SYSTEM_RESOURCES + 2)->texture;
-        colorTargets.front().cycle       = 1;
-        colorTargets.front().store_op    = SDL_GPU_STOREOP_STORE;
-        colorTargets.front().clear_color = {0.0f, 0.0f, 0.0f, 0.0f};
-        colorTargets.front().load_op     = SDL_GPU_LOADOP_CLEAR;
-
-        colorTargets.back().texture     = textures->at(settings::START_SYSTEM_RESOURCES + 3)->texture;
-        colorTargets.back().cycle       = 1;
-        colorTargets.back().store_op    = SDL_GPU_STOREOP_STORE;
-        colorTargets.back().clear_color = {0.0f, 0.0f, 0.0f, 0.0f};
-        colorTargets.back().load_op     = SDL_GPU_LOADOP_CLEAR;
-
-        depthTargetInfo.load_op = SDL_GPU_LOADOP_LOAD;
-
-        renderPass = SDL_BeginGPURenderPass(gpu->cCmdBuffer, colorTargets.data(), 2, &depthTargetInfo);
-
-        SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-        SDL_BindGPUGraphicsPipeline(renderPass, (*pipelines)[settings::START_SYSTEM_RESOURCES + 1]->pipeline);
-
-        for (id_t workspaceId : camera->enabledWorkspaces) {
-            Workspace* workspace = workspaces->at(workspaceId);
-
-            if (!workspace->enabled)
-                continue;
-
-            for (TransferBuffer* transferBuffer : workspace->transferBuffers) {
-                if (!transferBuffer->enabled)
-                    continue;
-
-                if (!buffers->contains(transferBuffer->instanceBufferId)) {
-                    pg::Log(1, std::format("Buffer at id {} does not exist, cannot use it as buffer in Render", transferBuffer->instanceBufferId));
-                    continue;
-                }
-
-                Buffer* instanceBuffer = (*buffers)[transferBuffer->instanceBufferId];
-
-                vertexBindings[1].buffer = instanceBuffer->buffer;
-                vertexBindings[1].offset = transferBuffer->offsetInstanceBuffer;
-                SDL_BindGPUVertexBuffers(renderPass, 0, vertexBindings, 2);
-
-                Uint32 instance_offset = 0;
-
-                for (auto texture : transferBuffer->textures) {
-                    if (texture->objects.empty()) {
-                        continue;
-                    }
-
-                    SDL_GPUTextureSamplerBinding texBind{};
-                    texBind.sampler = samplers->at(texture->samplerId)->sampler;
-                    texBind.texture = texture->texture;
-
-                    SDL_BindGPUFragmentSamplers(renderPass, 0, &texBind, 1);
-                    auto num_instances = static_cast<Uint32>(texture->objects.size());
-                    SDL_DrawGPUIndexedPrimitives(renderPass, 6, num_instances, 0, 0, instance_offset);
-
-                    instance_offset += num_instances;
-                }
-
-                for (auto text : transferBuffer->texts) {
-                    if (text->letters.empty()) {
-                        continue;
-                    }
-                    if (!text->enabled) {
-                        instance_offset += text->letters.size();
-                        continue;
-                    }
-
-                    SDL_GPUTextureSamplerBinding texBind{};
-                    texBind.sampler = samplers->at(settings::START_SYSTEM_RESOURCES)->sampler;
-                    texBind.texture = text->letterAtlas;
-
-                    SDL_BindGPUFragmentSamplers(renderPass, 0, &texBind, 1);
-                    SDL_DrawGPUIndexedPrimitives(renderPass, 6, text->letters.size(), 0, 0, instance_offset);
-                    instance_offset += text->letters.size();
-                }
-            }
-        }
-
-        SDL_EndGPURenderPass(renderPass);
-
-        std::vector<SDL_GPUTexture*> storageTextures{};
-        storageTextures.push_back(textures->at(settings::START_SYSTEM_RESOURCES + 2)->texture);
-        storageTextures.push_back(textures->at(settings::START_SYSTEM_RESOURCES + 3)->texture);
-
-        depthTargetInfo.load_op          = SDL_GPU_LOADOP_LOAD;
-        colorTargets.front().texture     = textures->at(settings::START_SYSTEM_RESOURCES + 4)->texture;
-        colorTargets.front().clear_color = {0.0f, 0.0f, 0.0f, 0.0f};
-        colorTargets.front().cycle       = 1;
-        colorTargets.front().store_op    = SDL_GPU_STOREOP_STORE;
-
-        renderPass = SDL_BeginGPURenderPass(gpu->cCmdBuffer, colorTargets.data(), 1, &depthTargetInfo);
-        SDL_BindGPUFragmentStorageTextures(renderPass, 0, storageTextures.data(), 2);
-        SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-        SDL_BindGPUGraphicsPipeline(renderPass, (*pipelines)[settings::START_SYSTEM_RESOURCES + 2]->pipeline);
-
-        for (id_t workspaceId : camera->enabledWorkspaces) {
-            Workspace* workspace = workspaces->at(workspaceId);
-
-            if (!workspace->enabled)
-                continue;
-
-            for (TransferBuffer* transferBuffer : workspace->transferBuffers) {
-                if (!transferBuffer->enabled)
-                    continue;
-
-                if (!buffers->contains(transferBuffer->instanceBufferId)) {
-                    pg::Log(1, std::format("Buffer at id {} does not exist, cannot use it as buffer in Render", transferBuffer->instanceBufferId));
-                    continue;
-                }
-                Buffer* instanceBuffer = (*buffers)[transferBuffer->instanceBufferId];
-
-                vertexBindings[1].buffer = instanceBuffer->buffer;
-                vertexBindings[1].offset = transferBuffer->offsetInstanceBuffer;
-                SDL_BindGPUVertexBuffers(renderPass, 0, vertexBindings, 2);
-
-                Uint32 instance_offset = 0;
-
-                for (auto texture : transferBuffer->textures) {
-                    if (texture->objects.empty()) {
-                        continue;
-                    }
-
-                    SDL_GPUTextureSamplerBinding texBind{};
-                    texBind.sampler = samplers->at(texture->samplerId)->sampler;
-                    texBind.texture = texture->texture;
-
-                    SDL_BindGPUFragmentSamplers(renderPass, 0, &texBind, 1);
-
-                    auto num_instances = static_cast<Uint32>(texture->objects.size());
-                    SDL_DrawGPUIndexedPrimitives(renderPass, 6, num_instances, 0, 0, instance_offset);
-
-                    instance_offset += num_instances;
-                }
-
-                for (auto text : transferBuffer->texts) {
-                    if (text->letters.empty()) {
-                        continue;
-                    }
-                    if (!text->enabled) {
-                        instance_offset += text->letters.size();
-                        continue;
-                    }
-
-                    SDL_GPUTextureSamplerBinding texBind{};
-                    texBind.sampler = samplers->at(settings::START_SYSTEM_RESOURCES)->sampler;
-                    texBind.texture = text->letterAtlas;
-
-                    SDL_BindGPUFragmentSamplers(renderPass, 0, &texBind, 1);
-                    SDL_DrawGPUIndexedPrimitives(renderPass, 6, text->letters.size(), 0, 0, instance_offset);
-                    instance_offset += text->letters.size();
-                }
-            }
-        }
-        SDL_EndGPURenderPass(renderPass);
-
-        colorTargets.front().texture = swapchainTexture;
-        if (cContext->hasRendered)
-            colorTargets.front().load_op = SDL_GPU_LOADOP_LOAD;
-        else
-            colorTargets.front().load_op = SDL_GPU_LOADOP_CLEAR;
-        colorTargets.front().clear_color = settings::CLEAR_COLOR;
-        colorTargets.front().store_op    = SDL_GPU_STOREOP_STORE;
-
-        renderPass = SDL_BeginGPURenderPass(gpu->cCmdBuffer, colorTargets.data(), 1, &depthTargetInfo);
-
-        SDL_BindGPUGraphicsPipeline(renderPass, pipelines->at(settings::START_SYSTEM_RESOURCES + 3)->pipeline);
-
-        Sampler*                                  sampler = samplers->at(settings::START_SYSTEM_RESOURCES);
-        std::vector<SDL_GPUTextureSamplerBinding> samplerBindings{};
-        samplerBindings.push_back(
-            {.texture = textures->at(settings::START_SYSTEM_RESOURCES + 4)->texture,
-             .sampler = sampler->sampler});
-        samplerBindings.push_back(
-            {.texture = textures->at(settings::START_SYSTEM_RESOURCES + 3)->texture,
-             .sampler = sampler->sampler});
-        samplerBindings.push_back(
-            {.texture = textures->at(settings::START_SYSTEM_RESOURCES)->texture,
-             .sampler = sampler->sampler});
-
-        SDL_BindGPUFragmentSamplers(renderPass, 0, samplerBindings.data(), 3);
-        SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-
-        SDL_DrawGPUIndexedPrimitives(renderPass, 6, 1, 0, 0, 0);
-
-        SDL_EndGPURenderPass(renderPass);
-
-        cContext->hasRendered = true;
     }
 
     SubmitCommandBuffer();

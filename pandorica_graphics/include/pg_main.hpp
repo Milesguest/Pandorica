@@ -132,6 +132,6 @@ void StartLoop(void (*mainFunction)(), const uint16_t frameRate);
  *
  * @ingroup pg_main
  */
-bool Render(const id_t cameraId);
+bool Render(const std::vector<id_t> cameraIds);
 
 }; // namespace pg
