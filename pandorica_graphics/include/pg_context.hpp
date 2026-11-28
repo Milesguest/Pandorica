@@ -22,7 +22,8 @@ struct Context {
     TextDevice*  textDevice  = nullptr; /**< A pointer to the @ref TextDevice. */
     AudioDevice* audioDevice = nullptr; /**< A pointer to the @ref AudioDevice. */
 
-    bool running; /**< Whether or not the context is currently running (@ref StartLoop()). */
+    bool running;             /**< Whether or not the context is currently running (@ref StartLoop()). */
+    bool hasRendered = false; /**< Whether or not there has already been a render this frame (@ref StartLoop()) */
 
     std::ofstream logFile;  /**< The file to log to. */
     std::string   basePath; /**< The basePath of the program. It is safe to modify this, but beware, all paths are relative. */

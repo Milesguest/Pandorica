@@ -469,6 +469,8 @@ void StartLoop(void (*mainFunction)(), const uint16_t frameRate) {
 
         mainFunction();
 
+        cContext->hasRendered = false;
+
         while (!window->events.empty())
             window->events.pop();
 
@@ -768,8 +770,11 @@ bool Render(const id_t cameraId) {
         }
         SDL_EndGPURenderPass(renderPass);
 
-        colorTargets.front().texture     = swapchainTexture;
-        colorTargets.front().load_op     = SDL_GPU_LOADOP_CLEAR;
+        colorTargets.front().texture = swapchainTexture;
+        if (cContext->hasRendered)
+            colorTargets.front().load_op = SDL_GPU_LOADOP_LOAD;
+        else
+            colorTargets.front().load_op = SDL_GPU_LOADOP_CLEAR;
         colorTargets.front().clear_color = settings::CLEAR_COLOR;
         colorTargets.front().store_op    = SDL_GPU_STOREOP_STORE;
 
@@ -795,6 +800,8 @@ bool Render(const id_t cameraId) {
         SDL_DrawGPUIndexedPrimitives(renderPass, 6, 1, 0, 0, 0);
 
         SDL_EndGPURenderPass(renderPass);
+
+        cContext->hasRendered = true;
     }
 
     SubmitCommandBuffer();
