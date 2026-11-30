@@ -77,8 +77,7 @@ jobs:
         run: cmake --build pandorica_graphics/build --config Debug
 
       - name: Install to Local Directory
-        run: |
-          cmake --install pandorica_graphics/build --prefix ./dist
+        run: cmake --install pandorica_graphics/build --config Debug --prefix ./dist
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
@@ -101,10 +100,20 @@ jobs:
 
       - name: Zip Artifacts
         run: |
+          mkdir -p all-libs
           cd release-files
-          for dir in */; do
-            zip -r "${dir%/}.zip" "$dir"
+          for dir in PGEngine-*/; do
+            dir_name="${dir%/}"
+            zip -r "${dir_name}.zip" "$dir"
+
+            os_arch="${dir_name#PGEngine-}"
+            find "$dir" -type f \( -name "PGEngine.lib" -o -name "libPGEngine.a" \) | while IFS= read -r lib; do
+              cp "$lib" "../all-libs/${os_arch}_$(basename "$lib")"
+            done
           done
+
+          cd ../all-libs
+          zip -r ../release-files/PGEngine-all-libs.zip *
 
       - name: Release
         uses: softprops/action-gh-release@v2
