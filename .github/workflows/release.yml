@@ -71,10 +71,10 @@ jobs:
           ${{ matrix.cmake_args }}
           -DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/vcpkg/scripts/buildsystems/vcpkg.cmake
           -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }}
-          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_BUILD_TYPE=Debug
 
       - name: Build Library
-        run: cmake --build pandorica_graphics/build --config Release
+        run: cmake --build pandorica_graphics/build --config Debug
 
       - name: Install to Local Directory
         run: |
