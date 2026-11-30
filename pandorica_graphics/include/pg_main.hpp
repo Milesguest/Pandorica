@@ -127,11 +127,11 @@ void StartLoop(void (*mainFunction)(), const uint16_t frameRate);
  *
  * @note This function should only be used if you called @ref CreateStandardContext(). If you did not call it, you will have to create your own rendering function.
  *
- * @param cameraId The id of the camera to render.
+ * @param cameraIds The ids of the cameras to render.
  * @return true if it succeeded, false if it failed. See the logs for more information.
  *
  * @ingroup pg_main
  */
-bool Render(const std::vector<id_t> cameraIds);
+bool Render(const std::vector<id_t>& cameraIds);
 
 }; // namespace pg

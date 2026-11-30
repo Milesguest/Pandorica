@@ -23,10 +23,10 @@ Text::~Text() {
     if (this->attachedObjectId >= settings::START_SYSTEM_RESOURCES)
         DeleteObject(this->attachedObjectId);
 
-    texts->erase(id);
-
     transferBuffers->at(transferBufferId)->texts.remove(this);
     fonts->at(fontId)->texts.remove(this);
+
+    texts->erase(id);
 }
 
 inline void CreateLetters(Text* text) {

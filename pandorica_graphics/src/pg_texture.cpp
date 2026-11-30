@@ -15,10 +15,11 @@ Texture::Texture(id_t id, const SDL_GPUTextureCreateInfo& info) : EngineResource
 }
 Texture::~Texture() {
     SDL_ReleaseGPUTexture(gpu->device, this->texture);
-    textures->erase(id);
 
     if (transferBuffers->contains(transferBufferId))
         transferBuffers->at(transferBufferId)->textures.remove(this);
+
+    textures->erase(id);
 }
 
 bool CopyTextureToTransferBuffer(Texture* texture, const SDL_Surface* surface, TransferBuffer* transferBuffer) {

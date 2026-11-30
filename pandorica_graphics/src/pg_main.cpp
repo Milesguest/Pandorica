@@ -487,7 +487,7 @@ void StartLoop(void (*mainFunction)(), const uint16_t frameRate) {
     Log(0, "Loop finished!");
 }
 
-bool Render(const vector<id_t> cameraIds) {
+bool Render(const std::vector<id_t>& cameraIds) {
     if (!gpu->cCmdBuffer) AcquireCommandBuffer();
 
     SDL_GPUTexture* swapchainTexture;
@@ -498,7 +498,7 @@ bool Render(const vector<id_t> cameraIds) {
     for (id_t cameraId : cameraIds) {
         if (!(*cameras).contains(cameraId)) {
             Log(1, std::format("Camera at id {} does not exist", cameraId));
-            return 0;
+            continue;
         }
         Camera* camera = (*cameras)[cameraId];
 

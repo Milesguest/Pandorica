@@ -13,7 +13,6 @@ TransferBuffer::TransferBuffer(id_t id, const SDL_GPUTransferBufferCreateInfo& i
 }
 TransferBuffer::~TransferBuffer() {
     SDL_ReleaseGPUTransferBuffer(cContext->gpu->device, this->transferBuffer);
-    (*transferBuffers).erase(id);
 
     if (buffers->contains(this->instanceBufferId))
         if (buffers->at(this->instanceBufferId)->deleteWithTransferBuffer)
@@ -24,6 +23,12 @@ TransferBuffer::~TransferBuffer() {
 
     while (!this->texts.empty())
         DeleteText(this->texts.front()->id);
+
+    if (this->workspaceId) {
+        workspaces->at(this->workspaceId)->transferBuffers.remove(this);
+    }
+
+    (*transferBuffers).erase(id);
 }
 
 bool CreateTransferBuffer(const id_t transferBufferId, SDL_GPUTransferBufferCreateInfo info) {
